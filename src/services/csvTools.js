@@ -63,6 +63,62 @@ export const CSV_TOOL_DECLARATIONS = [
       required: ['sort_column'],
     },
   },
+  {
+    name: 'compute_stats_json',
+    description:
+      'Compute descriptive statistics (mean, median, std, min, max) for a numeric field in the loaded YouTube channel JSON. Use when the user asks for stats, averages, or summary metrics.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        field: {
+          type: 'STRING',
+          description:
+            'Numeric field name from the YouTube JSON, e.g., view_count, like_count, comment_count, duration.',
+        },
+      },
+      required: ['field'],
+    },
+  },
+  {
+    name: 'plot_metric_vs_time',
+    description:
+      'Plot a numeric YouTube field against release_date over time. Use for "plot views over time" or "likes vs time".',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        field: {
+          type: 'STRING',
+          description: 'Numeric field name from the YouTube JSON (view_count, like_count, comment_count, duration).',
+        },
+      },
+      required: ['field'],
+    },
+  },
+  {
+    name: 'play_video',
+    description:
+      'Select a YouTube video to play from the loaded channel JSON by partial title, ordinal position, or most_viewed.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: { type: 'STRING', description: 'Partial title match for the video.' },
+        ordinal: { type: 'NUMBER', description: '1-based ordinal position (e.g., 1 for first video).' },
+        most_viewed: { type: 'BOOLEAN', description: 'Set true to pick the most viewed video.' },
+      },
+    },
+  },
+  {
+    name: 'generateImage',
+    description:
+      'Generate an image from a text prompt and an anchor image. The user must provide a text prompt and drag in an anchor image.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        prompt: { type: 'STRING', description: 'Text prompt describing the desired image.' },
+      },
+      required: ['prompt'],
+    },
+  },
 ];
 
 // ── Parse a CSV line, respecting quoted fields ────────────────────────────────
@@ -256,19 +312,73 @@ export const computeDatasetSummary = (rows, headers) => {
 
 // ── Client-side tool executor ─────────────────────────────────────────────────
 
-export const executeTool = (toolName, args, rows) => {
-  const availableHeaders = rows.length ? Object.keys(rows[0]) : [];
+const normalizeJsonValue = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const num = typeof v === 'number' ? v : parseFloat(String(v).replace(/,/g, ''));
+  return Number.isNaN(num) ? null : num;
+};
+
+const extractVideoRows = (jsonData) => {
+  if (!Array.isArray(jsonData)) return [];
+  return jsonData.map((v, idx) => ({
+    _index: idx,
+    title: v.title || '',
+    description: v.description || '',
+    transcript: v.transcript || '',
+    duration: v.duration ?? null,
+    release_date: v.release_date || null,
+    view_count: v.view_count ?? null,
+    like_count: v.like_count ?? null,
+    comment_count: v.comment_count ?? null,
+    video_url: v.video_url || '',
+    thumbnail_url: v.thumbnail_url || '',
+  }));
+};
+
+const resolveJsonField = (field) => {
+  if (!field) return field;
+  const norm = field.toLowerCase().replace(/[\s_-]+/g, '');
+  const map = {
+    viewcount: 'view_count',
+    views: 'view_count',
+    likecount: 'like_count',
+    likes: 'like_count',
+    commentcount: 'comment_count',
+    comments: 'comment_count',
+    duration: 'duration',
+    releasedate: 'release_date',
+  };
+  return map[norm] || field;
+};
+
+const parseReleaseDate = (dateStr) => {
+  if (!dateStr) return null;
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+};
+
+const sortByDate = (rows) =>
+  [...rows].sort((a, b) => {
+    const da = new Date(a.release_date || 0).getTime();
+    const db = new Date(b.release_date || 0).getTime();
+    return da - db;
+  });
+
+export const executeTool = (toolName, args, rows, jsonData = null) => {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const availableHeaders = safeRows.length ? Object.keys(safeRows[0]) : [];
   console.group(`[CSV Tool] ${toolName}`);
   console.log('args:', args);
-  console.log('rows loaded:', rows.length);
+  console.log('rows loaded:', safeRows.length);
   console.log('available headers:', availableHeaders);
   console.groupEnd();
 
   switch (toolName) {
     case 'compute_column_stats': {
-      const col = resolveCol(rows, args.column);
+      const col = resolveCol(safeRows, args.column);
       console.log(`[compute_column_stats] resolved column: "${args.column}" → "${col}"`);
-      const vals = numericValues(rows, col);
+      const vals = numericValues(safeRows, col);
       if (!vals.length)
         return { error: `No numeric values found in column "${col}". Available columns: ${availableHeaders.join(', ')}` };
       const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
@@ -286,11 +396,11 @@ export const executeTool = (toolName, args, rows) => {
     }
 
     case 'get_value_counts': {
-      const col = resolveCol(rows, args.column);
+      const col = resolveCol(safeRows, args.column);
       console.log(`[get_value_counts] resolved column: "${args.column}" → "${col}"`);
       const topN = args.top_n || 10;
       const counts = {};
-      rows.forEach((r) => {
+      safeRows.forEach((r) => {
         const v = r[col];
         if (v !== undefined && v !== '') counts[v] = (counts[v] || 0) + 1;
       });
@@ -299,13 +409,13 @@ export const executeTool = (toolName, args, rows) => {
         .slice(0, topN);
       return {
         column: col,
-        total_rows: rows.length,
+        total_rows: safeRows.length,
         value_counts: Object.fromEntries(sorted),
       };
     }
 
     case 'get_top_tweets': {
-      const sortCol = resolveCol(rows, args.sort_column) || args.sort_column;
+      const sortCol = resolveCol(safeRows, args.sort_column) || args.sort_column;
       console.log(`[get_top_tweets] sort="${sortCol}" n=${args.n} asc=${args.ascending}`);
       const n   = args.n || 10;
       const asc = args.ascending ?? false;
@@ -320,7 +430,7 @@ export const executeTool = (toolName, args, rows) => {
       const viewCol = availableHeaders.find((h) => /view.?count/i.test(h));
       const engCol  = availableHeaders.includes('engagement') ? 'engagement' : null;
 
-      const sorted = [...rows].sort((a, b) => {
+      const sorted = [...safeRows].sort((a, b) => {
         const av = parseFloat(a[sortCol]);
         const bv = parseFloat(b[sortCol]);
         if (!isNaN(av) && !isNaN(bv)) return asc ? av - bv : bv - av;
@@ -344,6 +454,91 @@ export const executeTool = (toolName, args, rows) => {
         direction: asc ? 'ascending (lowest first)' : 'descending (highest first)',
         count: topRows.length,
         tweets: topRows,
+      };
+    }
+
+    default:
+      break;
+  }
+
+  // ── YouTube JSON tools ─────────────────────────────────────────────────────
+  const videoRows = extractVideoRows(jsonData);
+  if (!videoRows.length) return { error: `Unknown tool: ${toolName}` };
+
+  switch (toolName) {
+    case 'compute_stats_json': {
+      const field = resolveJsonField(args.field);
+      const vals = videoRows.map((r) => normalizeJsonValue(r[field])).filter((v) => v !== null);
+      if (!vals.length)
+        return { error: `No numeric values found for "${field}".` };
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const sorted = [...vals].sort((a, b) => a - b);
+      const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
+      return {
+        field,
+        count: vals.length,
+        mean: fmt(mean),
+        median: fmt(median(sorted)),
+        std: fmt(Math.sqrt(variance)),
+        min: Math.min(...vals),
+        max: Math.max(...vals),
+      };
+    }
+
+    case 'plot_metric_vs_time': {
+      const field = resolveJsonField(args.field);
+      const items = sortByDate(
+        videoRows
+          .map((r) => ({
+            title: r.title,
+            release_date: parseReleaseDate(r.release_date),
+            value: normalizeJsonValue(r[field]),
+          }))
+          .filter((r) => r.release_date && r.value !== null)
+      );
+      if (!items.length) return { error: `No data points for "${field}".` };
+      return {
+        _chartType: 'metric_time',
+        metric: field,
+        data: items.map((r) => ({
+          name: new Date(r.release_date).toLocaleDateString(),
+          title: r.title,
+          value: r.value,
+          rawDate: r.release_date,
+        })),
+      };
+    }
+
+    case 'play_video': {
+      const { query, ordinal, most_viewed } = args || {};
+      let selected = null;
+      const ordered = sortByDate(videoRows);
+      if (most_viewed) {
+        selected = [...videoRows].sort((a, b) => (b.view_count || 0) - (a.view_count || 0))[0];
+      } else if (ordinal) {
+        const idx = Math.max(1, Number(ordinal)) - 1;
+        selected = ordered[idx] || null;
+      } else if (query) {
+        const q = String(query).toLowerCase();
+        selected = videoRows.find((v) => v.title.toLowerCase().includes(q));
+      }
+      if (!selected) return { error: 'No matching video found.' };
+      return {
+        _kind: 'video_card',
+        title: selected.title,
+        video_url: selected.video_url,
+        thumbnail_url:
+          selected.thumbnail_url ||
+          (selected.video_url
+            ? `https://img.youtube.com/vi/${selected.video_url.split('v=')[1]}/hqdefault.jpg`
+            : ''),
+      };
+    }
+
+    case 'generateImage': {
+      return {
+        error:
+          'generateImage is handled by the server image generation endpoint with an anchor image.',
       };
     }
 

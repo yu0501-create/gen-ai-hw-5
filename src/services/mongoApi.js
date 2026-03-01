@@ -1,7 +1,13 @@
-const API = process.env.REACT_APP_API_URL || '';
+const API =
+  process.env.REACT_APP_API_URL ||
+  (typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://127.0.0.1:3001'
+    : '');
 
 const api = async (path, options = {}) => {
   const res = await fetch(`${API}${path}`, {
+    credentials: 'omit',
     headers: { 'Content-Type': 'application/json', ...options.headers },
     ...options,
   });
@@ -12,10 +18,10 @@ const api = async (path, options = {}) => {
 
 // ── Users ────────────────────────────────────────────────────────────────────
 
-export const createUser = async (username, password, email = '') => {
+export const createUser = async (username, password, email = '', firstName = '', lastName = '') => {
   await api('/api/users', {
     method: 'POST',
-    body: JSON.stringify({ username, password, email }),
+    body: JSON.stringify({ username, password, email, firstName, lastName }),
   });
 };
 
@@ -24,7 +30,17 @@ export const findUser = async (username, password) => {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   });
-  return data.ok ? { username: data.username } : null;
+  return data.ok
+    ? {
+        username: data.username,
+        firstName: data.firstName || '',
+        lastName: data.lastName || '',
+      }
+    : null;
+};
+
+export const getUserProfile = async (username) => {
+  return api(`/api/users/profile?username=${encodeURIComponent(username)}`);
 };
 
 // ── Sessions ─────────────────────────────────────────────────────────────────

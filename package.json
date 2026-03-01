@@ -20,12 +20,13 @@
     "react-scripts": "5.0.1",
     "recharts": "^3.7.0",
     "remark-gfm": "^1.0.0",
-    "web-vitals": "^2.1.4"
+    "web-vitals": "^2.1.4",
+    "youtube-transcript": "^1.2.1"
   },
   "scripts": {
     "start": "concurrently \"npm run server\" \"npm run client\"",
-    "server": "node server/index.js",
-    "client": "react-scripts start",
+    "server": "NODE_OPTIONS=--max-http-header-size=65536 node server/index.js",
+    "client": "NODE_OPTIONS=--max-http-header-size=65536 react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
