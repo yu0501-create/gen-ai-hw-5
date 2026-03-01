@@ -34,20 +34,58 @@ const parseCount = (raw) => {
   return Math.round(num * multiplier);
 };
 
+const extractJsonFrom = (text, startIndex) => {
+  let i = startIndex;
+  while (i < text.length && text[i] !== '{' && text[i] !== '[') i += 1;
+  if (i >= text.length) return null;
+  const open = text[i];
+  const close = open === '{' ? '}' : ']';
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let j = i; j < text.length; j += 1) {
+    const ch = text[j];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escape = true;
+      continue;
+    }
+    if (ch === '"' && !escape) {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === open) depth += 1;
+    if (ch === close) {
+      depth -= 1;
+      if (depth === 0) {
+        const raw = text.slice(i, j + 1);
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+};
+
 const extractJsonVar = (html, varName) => {
   const patterns = [
-    new RegExp(`var\\s+${varName}\\s*=\\s*(\\{.*?\\});\\s*<\\/script>`, 's'),
-    new RegExp(`${varName}\\s*=\\s*(\\{.*?\\});\\s*<\\/script>`, 's'),
-    new RegExp(`${varName}\\s*:\\s*(\\{.*?\\})\\s*,\\s*"`, 's'),
+    `${varName} =`,
+    `var ${varName} =`,
+    `window["${varName}"] =`,
+    `window['${varName}'] =`,
   ];
-  for (const re of patterns) {
-    const match = html.match(re);
-    if (match?.[1]) {
-      try {
-        return JSON.parse(match[1]);
-      } catch {
-        continue;
-      }
+  for (const token of patterns) {
+    const idx = html.indexOf(token);
+    if (idx !== -1) {
+      const json = extractJsonFrom(html, idx + token.length);
+      if (json) return json;
     }
   }
   return null;

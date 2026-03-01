@@ -137,6 +137,8 @@ export default function Chat({ user, onLogout }) {
   const [sessionSlimCsv, setSessionSlimCsv] = useState(null);   // key-columns CSV string sent directly to Gemini
   const [jsonContext, setJsonContext] = useState(null); // pending JSON attachment
   const [sessionJsonData, setSessionJsonData] = useState(null); // parsed YouTube channel JSON
+  const [sessionJsonBase64, setSessionJsonBase64] = useState(null);
+  const [jsonTruncated, setJsonTruncated] = useState(false);
   const [jsonError, setJsonError] = useState('');
   const [activeTab, setActiveTab] = useState('chat');
   const [channelUrl, setChannelUrl] = useState('');
@@ -209,6 +211,24 @@ export default function Chat({ user, onLogout }) {
       localStorage.setItem('chatapp_json_data', JSON.stringify(sessionJsonData));
     } catch {
       // ignore storage failures
+    }
+  }, [sessionJsonData]);
+
+  useEffect(() => {
+    if (!sessionJsonData) {
+      setSessionJsonBase64(null);
+      setJsonTruncated(false);
+      return;
+    }
+    try {
+      const raw = JSON.stringify(sessionJsonData);
+      const truncated = raw.length > 500000;
+      const payload = truncated ? raw.slice(0, 500000) : raw;
+      setSessionJsonBase64(toBase64(payload));
+      setJsonTruncated(truncated);
+    } catch {
+      setSessionJsonBase64(null);
+      setJsonTruncated(false);
     }
   }, [sessionJsonData]);
 
@@ -515,16 +535,26 @@ ${sessionSummary}${slimCsvBlock}
       ? `[CSV columns: ${sessionCsvHeaders?.join(', ')}]\n\n${sessionSummary}\n\n---\n\n`
       : '';
 
-    const jsonPrefix = capturedJson
-      ? `[YouTube JSON file: "${capturedJson.name}" | ${sessionJsonData?.length || 0} videos]
-YouTube JSON is an array of objects with fields like title, description, transcript, duration, release_date,
-view_count, like_count, comment_count, video_url, thumbnail_url. Use tool calls for stats/plots.
-
----
-
-`
+    const needsJsonBase64 = (sessionJsonData || capturedJson) && useCodeExecution && sessionJsonBase64;
+    const jsonIntro = capturedJson
+      ? `[YouTube JSON file: "${capturedJson.name}" | ${sessionJsonData?.length || 0} videos]`
       : sessionJsonData?.length
-      ? `[YouTube JSON loaded: ${sessionJsonData.length} videos]\n\n---\n\n`
+      ? `[YouTube JSON loaded: ${sessionJsonData.length} videos]`
+      : '';
+    const jsonDetails =
+      'YouTube JSON is an array of objects with fields like title, description, transcript, duration, release_date,\n' +
+      'view_count, like_count, comment_count, video_url, thumbnail_url. Use tool calls for stats/plots.\n\n';
+    const jsonPythonBlock = needsJsonBase64
+      ? `IMPORTANT — to load the full JSON in Python use this exact pattern:
+\`\`\`python
+import json, base64
+json_str = base64.b64decode("${sessionJsonBase64}").decode("utf-8")
+data = json.loads(json_str)
+\`\`\`
+${jsonTruncated ? '\nNOTE: JSON was truncated to the first 500k characters.\n' : ''}\n`
+      : '';
+    const jsonPrefix = jsonIntro
+      ? `${jsonIntro}\n${jsonDetails}${jsonPythonBlock}---\n\n`
       : '';
 
     // userContent  — displayed in bubble and stored in MongoDB (never contains base64)

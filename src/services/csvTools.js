@@ -358,6 +358,22 @@ const parseReleaseDate = (dateStr) => {
   return d.toISOString();
 };
 
+const getVideoIdFromUrl = (url) => {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.hostname === 'youtu.be') return u.pathname.split('/')[1] || null;
+    const v = u.searchParams.get('v');
+    if (v) return v;
+    const parts = u.pathname.split('/').filter(Boolean);
+    const shortsIdx = parts.indexOf('shorts');
+    if (shortsIdx >= 0 && parts[shortsIdx + 1]) return parts[shortsIdx + 1];
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 const sortByDate = (rows) =>
   [...rows].sort((a, b) => {
     const da = new Date(a.release_date || 0).getTime();
@@ -523,15 +539,15 @@ export const executeTool = (toolName, args, rows, jsonData = null) => {
         selected = videoRows.find((v) => v.title.toLowerCase().includes(q));
       }
       if (!selected) return { error: 'No matching video found.' };
+      const videoId = getVideoIdFromUrl(selected.video_url);
+      const thumbnail =
+        selected.thumbnail_url ||
+        (videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : '');
       return {
         _kind: 'video_card',
         title: selected.title,
         video_url: selected.video_url,
-        thumbnail_url:
-          selected.thumbnail_url ||
-          (selected.video_url
-            ? `https://img.youtube.com/vi/${selected.video_url.split('v=')[1]}/hqdefault.jpg`
-            : ''),
+        thumbnail_url: thumbnail,
       };
     }
 
